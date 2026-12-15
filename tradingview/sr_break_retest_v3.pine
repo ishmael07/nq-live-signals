@@ -35,6 +35,7 @@ maxRisk = input.float(2.5, "Max stop distance (x ATR)", step=0.1, group=grpR)
 riskUsd = input.float(250, "Risk per trade ($)", step=25, group=grpR)
 maxQty  = input.int(50, "Max contracts", group=grpR)
 commRT  = input.float(1.04, "Round-trip commission per contract ($), for sizing", step=0.01, group=grpR)
+oneMin  = input.bool(true, "If the $ risk can't cover 1 contract, trade 1 anyway (needed on NQ1!)", group=grpR)
 
 grpT = "4 · Session (New York time)"
 sess      = input.session("1100-1515", "Entry window", group=grpT)
@@ -50,7 +51,7 @@ evDll    = input.float(1000, "Daily loss limit ($)", group=grpE)
 grpV = "6 · Visuals"
 showZones = input.bool(true, "Draw support / resistance zones", group=grpV)
 nearAtr   = input.float(12, "Only show zones within N ATR of price", step=1, group=grpV)
-showBrk   = input.bool(true, "Label every breakout", group=grpV)
+brkLbl    = input.string("Entry window only", "Breakout labels", options=["Entry window only", "All", "None"], group=grpV)
 showTable = input.bool(true, "Show status / stats panel", group=grpV)
 lblSize   = input.string("normal", "Trade label size", options=["small", "normal", "large"], group=grpV)
 
@@ -293,7 +294,8 @@ if fired.size() > 0
             float tR = s.fade ? fadeRR : rr
             if (s.fade or dist <= entAtr * atr) and risk >= minRisk * atr and risk <= maxRisk * atr
                 float tp = math.round((entry + d * tR * risk) / tick) * tick
-                int q = math.min(maxQty, math.floor(riskUsd / (risk * syminfo.pointvalue + commRT)))
+                int q0 = math.min(maxQty, math.floor(riskUsd / (risk * syminfo.pointvalue + commRT)))
+                int q = q0 > 0 ? q0 : oneMin ? 1 : 0
                 if q > 0
                     string id = d == 1 ? "Long" : "Short"
                     strategy.entry(id, d == 1 ? strategy.long : strategy.short, qty=q)
@@ -368,7 +370,7 @@ if zones.size() > 0 and not na(atr) and bar_index > 0
                     z.bx.set_text("RESISTANCE  " + str.tostring(z.touches) + " touches")
                 box fb = box.new(bar_index, z.hi, bar_index, z.lo, border_color=cSupB, border_width=2, bgcolor=cSup, text="BROKEN → now SUPPORT", text_size=size.small, text_color=color.white, text_halign=text.align_right)
                 setups.push(Setup.new(1, z, bar_index, na, nyDay, fb, high))
-                if showBrk
+                if brkLbl == "All" or (brkLbl == "Entry window only" and inWin)
                     label.new(bar_index, high, "BREAKOUT ▲", style=label.style_label_down, color=color.white, textcolor=cNavy, size=size.small)
             else if close < z.lo - brkAtr * atr and close[1] >= z.lo and close < open and body / rng >= brkBody
                 z.broken := true
@@ -378,11 +380,11 @@ if zones.size() > 0 and not na(atr) and bar_index > 0
                     z.bx.set_text("SUPPORT  " + str.tostring(z.touches) + " touches")
                 box fb = box.new(bar_index, z.hi, bar_index, z.lo, border_color=cResB, border_width=2, bgcolor=cRes, text="BROKEN → now RESISTANCE", text_size=size.small, text_color=color.white, text_halign=text.align_right)
                 setups.push(Setup.new(-1, z, bar_index, na, nyDay, fb, low))
-                if showBrk
+                if brkLbl == "All" or (brkLbl == "Entry window only" and inWin)
                     label.new(bar_index, low, "BREAKDOWN ▼", style=label.style_label_up, color=color.white, textcolor=cNavy, size=size.small)
 
 // ================= status / stats panel =================
-var table tb = table.new(position.top_right, 2, 11, bgcolor=color.new(cNavy, 5), border_color=color.new(#24507e, 0), border_width=1)
+var table tb = table.new(position.top_right, 2, 12, bgcolor=color.new(cNavy, 5), border_color=color.new(#24507e, 0), border_width=1)
 if showTable and barstate.islast
     int ct = strategy.closedtrades
     float pf = strategy.grossloss > 0 ? strategy.grossprofit / strategy.grossloss : na
@@ -410,3 +412,6 @@ if showTable and barstate.islast
     table.cell(tb, 1, 9, "$" + str.tostring(math.round(evFloor)), text_color=cSell, text_size=size.small)
     table.cell(tb, 0, 10, "Last pass took", text_color=#a9bdd6, text_size=size.small)
     table.cell(tb, 1, 10, passes > 0 ? str.tostring(lastPassDays) + " trading days" : "–", text_color=color.white, text_size=size.small)
+    bool big = syminfo.pointvalue >= 20
+    table.cell(tb, 0, 11, "Contract", text_color=#a9bdd6, text_size=size.small)
+    table.cell(tb, 1, 11, "$" + str.tostring(syminfo.pointvalue) + " per point" + (big ? ": use MNQ1! for $" + str.tostring(math.round(riskUsd)) + " risk" : ""), text_color=big ? cYel : color.white, text_size=size.small)
