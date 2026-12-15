@@ -1,0 +1,412 @@
+//@version=6
+// S/R Break & Retest v3 — NQ / MNQ
+// 1) Map zones from clustered swing highs/lows (3+ touches).  2) A candle closes through a zone.
+// 3) Price comes back and retests it.  4) A confirmation candle closes back outside -> ENTER.
+// Stop beyond the zone, target in R multiples.
+// 5) FADE: if a breakout fails (price closes back through the far side of the zone within the
+//    retest window), trade the other way: stop beyond the breakout's extreme, target 2R.
+strategy("S/R Break & Retest v3", shorttitle="SR-BRT v3", overlay=true, initial_capital=50000, currency=currency.USD, default_qty_type=strategy.fixed, default_qty_value=1, commission_type=strategy.commission.cash_per_contract, commission_value=0.52, slippage=1, pyramiding=0, process_orders_on_close=true, max_boxes_count=500, max_labels_count=500, max_lines_count=500, max_bars_back=2000)
+
+// ================= inputs =================
+grpZ = "1 · Zones"
+piv      = input.int(3, "Swing strength (bars each side)", minval=1, group=grpZ)
+tolAtr   = input.float(0.35, "Merge touches within (x ATR)", step=0.05, group=grpZ)
+zoneWAtr = input.float(0.30, "New zone width (x ATR)", step=0.05, group=grpZ)
+maxWAtr  = input.float(1.2, "Max zone width (x ATR)", step=0.1, group=grpZ)
+minTouch = input.int(3, "Touches needed before a zone is tradable", minval=1, group=grpZ)
+zoneLife = input.int(600, "Forget zone after N bars without a touch", group=grpZ)
+
+grpS = "2 · Breakout / retest / confirmation"
+brkAtr     = input.float(0.2, "Breakout must close beyond zone by (x ATR)", step=0.05, group=grpS)
+brkBody    = input.float(0.5, "Breakout candle min body / range", step=0.05, group=grpS)
+retestBars = input.int(12, "Bars allowed for the retest", group=grpS)
+retestTol  = input.float(0.10, "Retest tolerance (x ATR)", step=0.05, group=grpS)
+entAtr     = input.float(1.5, "Max entry distance from zone (x ATR)", step=0.1, group=grpS)
+sideOpt    = input.string("Both", "Trade direction", options=["Both", "Longs only", "Shorts only"], group=grpS)
+useFade    = input.bool(true, "Also trade failed breakouts (fade)", group=grpS)
+fadeRR     = input.float(2.0, "Fade target (R multiple)", step=0.25, group=grpS)
+
+grpR = "3 · Risk & exits"
+rr      = input.float(3.0, "Target (R multiple)", step=0.25, group=grpR)
+useBE   = input.bool(false, "Move stop to break-even at +1R", group=grpR)
+stopBuf = input.float(0.15, "Stop buffer beyond zone (x ATR)", step=0.05, group=grpR)
+minRisk = input.float(0.5, "Min stop distance (x ATR)", step=0.1, group=grpR)
+maxRisk = input.float(2.5, "Max stop distance (x ATR)", step=0.1, group=grpR)
+riskUsd = input.float(250, "Risk per trade ($)", step=25, group=grpR)
+maxQty  = input.int(50, "Max contracts", group=grpR)
+commRT  = input.float(1.04, "Round-trip commission per contract ($), for sizing", step=0.01, group=grpR)
+
+grpT = "4 · Session (New York time)"
+sess      = input.session("1100-1515", "Entry window", group=grpT)
+flatHM    = input.int(1554, "Flatten on the bar starting at (HHMM)", group=grpT)
+maxTrades = input.int(2, "Max trades per day", minval=1, group=grpT)
+
+grpE = "5 · $50K prop eval tracker"
+useEval  = input.bool(true, "Apply eval rules (daily loss stop, trailing max loss)", group=grpE)
+evTarget = input.float(3000, "Profit target ($)", group=grpE)
+evMll    = input.float(2000, "Trailing max loss ($, end of day)", group=grpE)
+evDll    = input.float(1000, "Daily loss limit ($)", group=grpE)
+
+grpV = "6 · Visuals"
+showZones = input.bool(true, "Draw support / resistance zones", group=grpV)
+nearAtr   = input.float(12, "Only show zones within N ATR of price", step=1, group=grpV)
+showBrk   = input.bool(true, "Label every breakout", group=grpV)
+showTable = input.bool(true, "Show status / stats panel", group=grpV)
+lblSize   = input.string("normal", "Trade label size", options=["small", "normal", "large"], group=grpV)
+
+// ================= colors =================
+cRes  = color.new(#ff5c8a, 75)
+cResB = color.new(#ff5c8a, 20)
+cSup  = color.new(#2fb8ff, 75)
+cSupB = color.new(#2fb8ff, 20)
+cNeu  = color.new(#a9bdd6, 85)
+cNeuB = color.new(#a9bdd6, 45)
+cHide = color.new(#000000, 100)
+cBuy  = #12b76a
+cSell = #f04438
+cYel  = #ffd43b
+cNavy = #0a2540
+lsz = lblSize == "small" ? size.small : lblSize == "large" ? size.large : size.normal
+
+// ================= types / state =================
+type Zone
+    float lo
+    float hi
+    int   touches
+    int   first
+    int   last
+    bool  broken = false
+    box   bx
+
+type Setup
+    int  dir
+    Zone z
+    int  brk
+    int  rt
+    int  day
+    box  fb
+    float ext = na
+    bool fade = false
+
+var array<Zone>  zones  = array.new<Zone>()
+var array<Setup> setups = array.new<Setup>()
+
+tz     = "America/New_York"
+nyDay  = year(time, tz) * 10000 + month(time, tz) * 100 + dayofmonth(time, tz)
+nyHM   = hour(time, tz) * 100 + minute(time, tz)
+inWin  = not na(time(timeframe.period, sess, tz))
+atr    = ta.atr(14)
+ph     = ta.pivothigh(high, piv, piv)
+pl     = ta.pivotlow(low, piv, piv)
+tick   = syminfo.mintick
+newDay = bar_index == 0 or nyDay != nyDay[1]
+fmt(float p) => str.tostring(p, format.mintick)
+usd(float v) => (v < 0 ? "-$" : "+$") + str.tostring(math.abs(math.round(v)))
+
+// ================= day / eval bookkeeping =================
+var int   tradesToday  = 0
+var bool  dayHalt      = false
+var float dayStartEq   = strategy.initial_capital
+var float evBase       = strategy.initial_capital
+var float evPeak       = strategy.initial_capital
+var float evFloor      = strategy.initial_capital - 2000
+var bool  evDead       = false
+var int   evTradeDays  = 0
+var int   lastTradeDay = 0
+var int   passes       = 0
+var int   fails        = 0
+var int   lastPassDays = 0
+
+if bar_index == 0
+    evFloor := strategy.initial_capital - evMll
+
+if newDay and bar_index > 0
+    float eodEq = strategy.equity[1]
+    if useEval
+        if evDead
+            evBase := eodEq
+            evPeak := eodEq
+            evFloor := eodEq - evMll
+            evTradeDays := 0
+            evDead := false
+        else if eodEq - evBase >= evTarget
+            passes += 1
+            lastPassDays := evTradeDays
+            label.new(bar_index - 1, high[1], "EVAL PASSED #" + str.tostring(passes) + "\n" + usd(eodEq - evBase) + " in " + str.tostring(evTradeDays) + " trading days", style=label.style_label_down, color=cBuy, textcolor=color.white, size=size.large)
+            evBase := eodEq
+            evPeak := eodEq
+            evFloor := eodEq - evMll
+            evTradeDays := 0
+        else
+            evPeak := math.max(evPeak, eodEq)
+            evFloor := math.min(evBase, evPeak - evMll)
+    dayStartEq := strategy.equity
+    dayHalt := false
+    tradesToday := 0
+
+if useEval and not evDead and strategy.equity <= evFloor
+    fails += 1
+    evDead := true
+    dayHalt := true
+    strategy.close_all(comment="Max loss hit")
+    label.new(bar_index, low, "EVAL FAILED #" + str.tostring(fails) + "\nafter " + str.tostring(evTradeDays) + " trading days", style=label.style_label_up, color=cSell, textcolor=color.white, size=size.large)
+if useEval and not dayHalt and strategy.equity - dayStartEq <= -evDll
+    dayHalt := true
+    strategy.close_all(comment="Daily loss limit")
+
+if nyHM >= flatHM and strategy.position_size != 0
+    strategy.close_all(comment="EOD flat")
+
+// ================= 1) swing points -> zones =================
+addPivot(float price, float a, int j) =>
+    float tol = tolAtr * a
+    Zone best = na
+    if zones.size() > 0
+        for z in zones
+            if not z.broken and price >= z.lo - tol and price <= z.hi + tol and math.max(z.hi, price) - math.min(z.lo, price) <= maxWAtr * a
+                best := z
+                break
+    if not na(best)
+        best.lo := math.min(best.lo, price)
+        best.hi := math.max(best.hi, price)
+        best.touches := best.touches + 1
+        best.last := j
+    else
+        float w = zoneWAtr * a / 2
+        zones.push(Zone.new(price - w, price + w, 1, j, j, false, na))
+    true
+
+if not na(atr[piv])
+    if not na(ph)
+        addPivot(ph, atr[piv], bar_index - piv)
+    if not na(pl)
+        addPivot(pl, atr[piv], bar_index - piv)
+
+if zones.size() > 0
+    for i = zones.size() - 1 to 0
+        Zone z = zones.get(i)
+        if z.broken or (bar_index % 50 == 0 and bar_index - z.last > zoneLife)
+            zones.remove(i)
+        else if showZones and z.touches >= minTouch
+            bool near  = not na(atr) and math.abs((z.hi + z.lo) / 2 - close) <= nearAtr * atr
+            bool isSup = close > z.hi
+            bool isRes = close < z.lo
+            color bg = not near ? cHide : isSup ? cSup : isRes ? cRes : cNeu
+            color bd = not near ? cHide : isSup ? cSupB : isRes ? cResB : cNeuB
+            string t = not near ? "" : (isSup ? "SUPPORT" : isRes ? "RESISTANCE" : "ZONE") + "  " + str.tostring(z.touches) + " touches  " + fmt(z.lo) + "–" + fmt(z.hi)
+            if na(z.bx)
+                z.bx := box.new(z.first, z.hi, bar_index, z.lo, border_color=bd, border_width=2, bgcolor=bg, text=t, text_size=size.small, text_color=color.white, text_halign=text.align_right, text_valign=text.align_center)
+            else
+                z.bx.set_right(bar_index)
+                z.bx.set_top(z.hi)
+                z.bx.set_bottom(z.lo)
+                z.bx.set_bgcolor(bg)
+                z.bx.set_border_color(bd)
+                z.bx.set_text(t)
+
+// ================= 2) retest -> confirmation =================
+array<Setup> fired = array.new<Setup>()
+string waitTxt = ""
+if setups.size() > 0
+    for i = setups.size() - 1 to 0
+        Setup s = setups.get(i)
+        Zone z = s.z
+        bool drop = false
+        s.ext := s.dir == 1 ? math.max(nz(s.ext, high), high) : math.min(nz(s.ext, low), low)
+        bool failed = (s.dir == 1 and close < z.lo) or (s.dir == -1 and close > z.hi)
+        if bar_index - s.brk > retestBars or nyDay != s.day
+            drop := true
+        else if failed
+            drop := true
+            if bar_index > s.brk
+                if not na(s.fb)
+                    s.fb.set_text("FAILED BREAKOUT")
+                    s.fb.set_bgcolor(s.dir == 1 ? cRes : cSup)
+                    s.fb.set_border_color(s.dir == 1 ? cResB : cSupB)
+                if useFade
+                    fired.push(Setup.new(-s.dir, z, s.brk, bar_index, s.day, s.fb, s.ext, true))
+        else if s.dir == 1
+            if na(s.rt) and bar_index > s.brk and low <= z.hi + retestTol * atr
+                s.rt := bar_index
+            if not na(s.rt) and bar_index > s.brk
+                if close > open and close > z.hi
+                    fired.push(s)
+                    drop := true
+                else if bar_index - s.rt >= 2
+                    s.rt := na
+        else
+            if na(s.rt) and bar_index > s.brk and high >= z.lo - retestTol * atr
+                s.rt := bar_index
+            if not na(s.rt) and bar_index > s.brk
+                if close < open and close < z.lo
+                    fired.push(s)
+                    drop := true
+                else if bar_index - s.rt >= 2
+                    s.rt := na
+        if not na(s.fb)
+            s.fb.set_right(bar_index)
+        if drop
+            setups.remove(i)
+        else
+            waitTxt := (s.dir == 1 ? "Bullish" : "Bearish") + " breakout: waiting for " + (na(s.rt) ? "retest of " : "confirmation at ") + fmt(z.lo) + "–" + fmt(z.hi)
+
+// ================= 3) entries + trade drawing =================
+var int   curDir  = 0
+var float curEnt  = na
+var float curSL   = na
+var float curTP   = na
+var float curRisk = na
+var int   curQ    = 0
+var bool  beDone  = false
+var line  lnE = na
+var line  lnS = na
+var line  lnT = na
+var label lbE = na
+var label lbS = na
+var label lbT = na
+var box   rwBox = na
+var box   rkBox = na
+var box   flipBox = na
+bool entered = false
+
+// exit label when a trade closes
+if strategy.closedtrades > strategy.closedtrades[1]
+    int k = strategy.closedtrades - 1
+    float xp = strategy.closedtrades.exit_price(k)
+    float pnl = strategy.closedtrades.profit(k)
+    float rMult = curRisk > 0 ? (xp - curEnt) * curDir / curRisk : 0.0
+    string why = math.abs(xp - curTP) <= 2 * tick ? "TARGET HIT" : beDone and math.abs(xp - curEnt) <= 3 * tick ? "BREAK-EVEN" : math.abs(xp - curSL) <= 3 * tick ? "STOPPED OUT" : "EXIT (time/rule)"
+    label.new(strategy.closedtrades.exit_bar_index(k), xp, why + "  " + (rMult >= 0 ? "+" : "") + str.tostring(rMult, "#.#") + "R  " + usd(pnl), style=label.style_label_left, color=pnl > 0 ? cBuy : cSell, textcolor=color.white, size=lsz)
+    curDir := 0
+
+
+if fired.size() > 0
+    for s in fired
+        bool sideOk = sideOpt == "Both" or (sideOpt == "Longs only" and s.dir == 1) or (sideOpt == "Shorts only" and s.dir == -1)
+        bool ok = sideOk and not entered and inWin and strategy.position_size == 0 and tradesToday < maxTrades and not dayHalt and not evDead
+        if ok
+            int d = s.dir
+            float dist = d == 1 ? close - s.z.hi : s.z.lo - close
+            float entry = close + d * tick
+            float sp = math.round((s.fade ? s.ext - d * stopBuf * atr : d == 1 ? s.z.lo - stopBuf * atr : s.z.hi + stopBuf * atr) / tick) * tick
+            float risk = (entry - sp) * d
+            float tR = s.fade ? fadeRR : rr
+            if (s.fade or dist <= entAtr * atr) and risk >= minRisk * atr and risk <= maxRisk * atr
+                float tp = math.round((entry + d * tR * risk) / tick) * tick
+                int q = math.min(maxQty, math.floor(riskUsd / (risk * syminfo.pointvalue + commRT)))
+                if q > 0
+                    string id = d == 1 ? "Long" : "Short"
+                    strategy.entry(id, d == 1 ? strategy.long : strategy.short, qty=q)
+                    strategy.exit("exit", id, stop=sp, limit=tp)
+                    entered := true
+                    tradesToday += 1
+                    if nyDay != lastTradeDay
+                        evTradeDays += 1
+                        lastTradeDay := nyDay
+                    curDir := d
+                    curEnt := entry
+                    curSL := sp
+                    curTP := tp
+                    curRisk := risk
+                    curQ := q
+                    beDone := false
+                    float dollarsR = risk * syminfo.pointvalue * q
+                    // retest marker
+                    int off = bar_index - s.rt
+                    if off > 0 and not s.fade
+                        label.new(s.rt, d == 1 ? low[off] : high[off], "RETEST", style=d == 1 ? label.style_label_up : label.style_label_down, color=cYel, textcolor=cNavy, size=size.small)
+                    // entry marker
+                    string side = d == 1 ? "BUY " : "SELL "
+                    string conf = s.fade ? "FADE: " + (d == 1 ? "breakdown" : "breakout") + " failed, closed back through zone" : (off > 0 ? "" : "retest + ") + (d == 1 ? "bullish" : "bearish") + " confirmation candle"
+                    label.new(bar_index, d == 1 ? low - 0.3 * atr : high + 0.3 * atr, side + str.tostring(q) + " " + syminfo.ticker + " @ " + fmt(entry) + "\n" + conf, style=d == 1 ? label.style_label_up : label.style_label_down, color=d == 1 ? cBuy : cSell, textcolor=color.white, size=lsz)
+                    // price lines
+                    lnE := line.new(bar_index, entry, bar_index + 1, entry, color=color.white, width=2)
+                    lnS := line.new(bar_index, sp, bar_index + 1, sp, color=cSell, width=2)
+                    lnT := line.new(bar_index, tp, bar_index + 1, tp, color=cBuy, width=2)
+                    lbE := label.new(bar_index + 1, entry, "ENTRY " + fmt(entry), style=label.style_label_left, color=color.white, textcolor=cNavy, size=size.small)
+                    lbS := label.new(bar_index + 1, sp, "STOP " + fmt(sp) + "  (" + usd(-dollarsR) + ", -1R)", style=label.style_label_left, color=cSell, textcolor=color.white, size=size.small)
+                    lbT := label.new(bar_index + 1, tp, "TARGET " + fmt(tp) + "  (" + usd(dollarsR * tR) + ", +" + str.tostring(tR) + "R)", style=label.style_label_left, color=cBuy, textcolor=color.white, size=size.small)
+                    rwBox := box.new(bar_index, math.max(entry, tp), bar_index + 1, math.min(entry, tp), border_color=color.new(cBuy, 100), bgcolor=color.new(cBuy, 85))
+                    rkBox := box.new(bar_index, math.max(entry, sp), bar_index + 1, math.min(entry, sp), border_color=color.new(cSell, 100), bgcolor=color.new(cSell, 85))
+                    flipBox := s.fb
+                    alert(side + str.tostring(q) + " " + syminfo.ticker + " @ " + fmt(entry) + " | STOP " + fmt(sp) + " | TARGET " + fmt(tp), alert.freq_once_per_bar_close)
+
+// break-even management and keeping the drawings attached to the open trade
+if strategy.position_size != 0 and not entered
+    if useBE and not beDone and ((curDir == 1 and high >= curEnt + curRisk) or (curDir == -1 and low <= curEnt - curRisk))
+        beDone := true
+        curSL := curEnt + curDir * tick
+        strategy.exit("exit", curDir == 1 ? "Long" : "Short", stop=curSL, limit=curTP)
+        label.new(bar_index, curDir == 1 ? high : low, "+1R: stop to break-even", style=curDir == 1 ? label.style_label_down : label.style_label_up, color=color.new(color.white, 10), textcolor=cNavy, size=size.tiny)
+        lnS.set_y1(curSL)
+        lnS.set_y2(curSL)
+        lbS.set_y(curSL)
+        lbS.set_text("STOP " + fmt(curSL) + "  (break-even)")
+    for ln in array.from(lnE, lnS, lnT)
+        if not na(ln)
+            ln.set_x2(bar_index + 1)
+    for lb in array.from(lbE, lbS, lbT)
+        if not na(lb)
+            lb.set_x(bar_index + 1)
+    if not na(rwBox)
+        rwBox.set_right(bar_index)
+        rkBox.set_right(bar_index)
+    if not na(flipBox)
+        flipBox.set_right(bar_index)
+
+// ================= 4) breakouts =================
+float body = math.abs(close - open)
+float rng = high - low + 1e-9
+if zones.size() > 0 and not na(atr) and bar_index > 0
+    for z in zones
+        if not z.broken and z.touches >= minTouch
+            if close > z.hi + brkAtr * atr and close[1] <= z.hi and close > open and body / rng >= brkBody
+                z.broken := true
+                if not na(z.bx)
+                    z.bx.set_bgcolor(cRes)
+                    z.bx.set_border_color(cResB)
+                    z.bx.set_text("RESISTANCE  " + str.tostring(z.touches) + " touches")
+                box fb = box.new(bar_index, z.hi, bar_index, z.lo, border_color=cSupB, border_width=2, bgcolor=cSup, text="BROKEN → now SUPPORT", text_size=size.small, text_color=color.white, text_halign=text.align_right)
+                setups.push(Setup.new(1, z, bar_index, na, nyDay, fb, high))
+                if showBrk
+                    label.new(bar_index, high, "BREAKOUT ▲", style=label.style_label_down, color=color.white, textcolor=cNavy, size=size.small)
+            else if close < z.lo - brkAtr * atr and close[1] >= z.lo and close < open and body / rng >= brkBody
+                z.broken := true
+                if not na(z.bx)
+                    z.bx.set_bgcolor(cSup)
+                    z.bx.set_border_color(cSupB)
+                    z.bx.set_text("SUPPORT  " + str.tostring(z.touches) + " touches")
+                box fb = box.new(bar_index, z.hi, bar_index, z.lo, border_color=cResB, border_width=2, bgcolor=cRes, text="BROKEN → now RESISTANCE", text_size=size.small, text_color=color.white, text_halign=text.align_right)
+                setups.push(Setup.new(-1, z, bar_index, na, nyDay, fb, low))
+                if showBrk
+                    label.new(bar_index, low, "BREAKDOWN ▼", style=label.style_label_up, color=color.white, textcolor=cNavy, size=size.small)
+
+// ================= status / stats panel =================
+var table tb = table.new(position.top_right, 2, 11, bgcolor=color.new(cNavy, 5), border_color=color.new(#24507e, 0), border_width=1)
+if showTable and barstate.islast
+    int ct = strategy.closedtrades
+    float pf = strategy.grossloss > 0 ? strategy.grossprofit / strategy.grossloss : na
+    string state = strategy.position_size > 0 ? "IN LONG " + str.tostring(curQ) + " @ " + fmt(curEnt) : strategy.position_size < 0 ? "IN SHORT " + str.tostring(curQ) + " @ " + fmt(curEnt) : waitTxt != "" ? waitTxt : inWin ? "Watching zones for a breakout" : "Outside entry window"
+    color sc = strategy.position_size > 0 ? cBuy : strategy.position_size < 0 ? cSell : color.white
+    table.cell(tb, 0, 0, "S/R Break & Retest v3", text_color=color.white, text_size=size.small)
+    table.cell(tb, 1, 0, syminfo.ticker + " · " + timeframe.period + "m", text_color=color.white, text_size=size.small)
+    table.cell(tb, 0, 1, "Now", text_color=#a9bdd6, text_size=size.small)
+    table.cell(tb, 1, 1, state, text_color=sc, text_size=size.small)
+    table.cell(tb, 0, 2, "Stop / target", text_color=#a9bdd6, text_size=size.small)
+    table.cell(tb, 1, 2, strategy.position_size != 0 ? fmt(curSL) + " / " + fmt(curTP) : "–", text_color=color.white, text_size=size.small)
+    table.cell(tb, 0, 3, "Trades today", text_color=#a9bdd6, text_size=size.small)
+    table.cell(tb, 1, 3, str.tostring(tradesToday) + " of " + str.tostring(maxTrades), text_color=color.white, text_size=size.small)
+    table.cell(tb, 0, 4, "Net P/L", text_color=#a9bdd6, text_size=size.small)
+    table.cell(tb, 1, 4, usd(strategy.netprofit), text_color=strategy.netprofit >= 0 ? cBuy : cSell, text_size=size.small)
+    table.cell(tb, 0, 5, "Trades / win rate", text_color=#a9bdd6, text_size=size.small)
+    table.cell(tb, 1, 5, str.tostring(ct) + " / " + (ct > 0 ? str.tostring(math.round(100.0 * strategy.wintrades / ct)) + "%" : "–"), text_color=color.white, text_size=size.small)
+    table.cell(tb, 0, 6, "Profit factor", text_color=#a9bdd6, text_size=size.small)
+    table.cell(tb, 1, 6, na(pf) ? "–" : str.tostring(pf, "#.##"), text_color=color.white, text_size=size.small)
+    table.cell(tb, 0, 7, "Evals passed / failed", text_color=#a9bdd6, text_size=size.small)
+    table.cell(tb, 1, 7, str.tostring(passes) + " / " + str.tostring(fails), text_color=color.white, text_size=size.small)
+    table.cell(tb, 0, 8, "Current eval", text_color=#a9bdd6, text_size=size.small)
+    table.cell(tb, 1, 8, usd(strategy.equity - evBase) + " of +$" + str.tostring(math.round(evTarget)), text_color=color.white, text_size=size.small)
+    table.cell(tb, 0, 9, "Max-loss floor", text_color=#a9bdd6, text_size=size.small)
+    table.cell(tb, 1, 9, "$" + str.tostring(math.round(evFloor)), text_color=cSell, text_size=size.small)
+    table.cell(tb, 0, 10, "Last pass took", text_color=#a9bdd6, text_size=size.small)
+    table.cell(tb, 1, 10, passes > 0 ? str.tostring(lastPassDays) + " trading days" : "–", text_color=color.white, text_size=size.small)
