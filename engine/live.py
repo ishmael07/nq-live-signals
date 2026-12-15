@@ -31,7 +31,7 @@ def ep(t): return int(pd.Timestamp(t).timestamp())
 
 def trade_json(t):
     return dict(day=t.day,dir=int(t.dir),entry=float(t.entry),stop=float(t.stop),target=float(t.target),exit=float(t.exit),
-                R=round(float(t.R),2),risk=round(float(t.risk),2),reason=t.reason,kind=t.kind,zlo=round(float(t.zlo),2),zhi=round(float(t.zhi),2),
+                R=round(float(t.R),2),risk=round(float(t.risk),2),reason=t.reason,kind=t.kind,fade=bool(t.fade),zlo=round(float(t.zlo),2),zhi=round(float(t.zhi),2),
                 touches=int(min(t.touches,99)),brk=ep(t.brk_time),rt=ep(t.retest_time),conf=ep(t.conf_time),et=ep(t.entry_time),xt=ep(t.exit_time),
                 piv=[[ep(p),round(float(v),2)] for p,v in t.pivots])
 

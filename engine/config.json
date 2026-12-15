@@ -1,1 +1,1 @@
-{"params":{"tf":1,"piv":3,"min_touches":3,"rr":3.0,"ent_atr":1.5,"max_risk":2.5,"t_start":"11:00","max_trades":2},"risk_usd":200}
+{"params": {"tf": 1, "piv": 3, "min_touches": 3, "rr": 3.0, "ent_atr": 1.5, "max_risk": 2.5, "t_start": "11:00", "max_trades": 2, "fade": true, "fade_rr": 2.0}, "risk_usd": 200}

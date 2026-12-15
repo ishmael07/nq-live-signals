@@ -107,8 +107,8 @@ function draw(){
     svg.append(el('rect',{x:zx,y:Y(z.hi),width:W-pr-zx,height:Math.max(2,Y(z.lo)-Y(z.hi)),fill:`rgba(${col},.22)`,stroke:`rgba(${col},.7)`,'stroke-dasharray':'4 3'}));
     svg.append(el('text',{x:W-pr-6,'text-anchor':'end',y:Y(z.hi)-4,fill:`rgb(${col})`,'font-size':11,'font-weight':600},(sup?'Support':res?'Resistance':'Zone')+' · '+(z.kind==='piv'?z.touches+' touches':z.kind)))});
   // traded zones with role flip
-  tr.forEach(t=>{const L_=t.dir>0,b0=Math.max(0,ix(t.brk)),x0=t.piv.length&&t.piv[0][0]>=bars[0].t?X(ix(t.piv[0][0]))-cw/2:pl,xb=X(b0)-cw/2,x1=X(ix(t.xt))+cw/2;
-    const before=L_?'255,92,138':'143,211,255',after=L_?'143,211,255':'255,92,138',h=Math.max(2,Y(t.zlo)-Y(t.zhi));
+  tr.forEach(t=>{const L_=(t.fade?-t.dir:t.dir)>0,b0=Math.max(0,ix(t.brk)),x0=t.piv.length&&t.piv[0][0]>=bars[0].t?X(ix(t.piv[0][0]))-cw/2:pl,xb=X(b0)-cw/2,x1=X(ix(t.xt))+cw/2;
+    const before=L_?'255,92,138':'143,211,255',after=t.fade?before:(L_?'143,211,255':'255,92,138'),h=Math.max(2,Y(t.zlo)-Y(t.zhi));
     if(t.brk<bars[0].t)return;
     svg.append(el('rect',{x:x0,y:Y(t.zhi),width:Math.max(0,xb-x0),height:h,fill:`rgba(${before},.28)`,stroke:`rgba(${before},.8)`,'stroke-dasharray':'4 3'}));
     svg.append(el('rect',{x:xb,y:Y(t.zhi),width:Math.max(0,x1-xb),height:h,fill:`rgba(${after},.28)`,stroke:`rgba(${after},.8)`,'stroke-dasharray':'4 3'}));
@@ -125,6 +125,10 @@ function draw(){
     for(let k=0;k<10&&boxes.some(b=>x<b.x+b.w&&x+w>b.x&&y<b.y+b.h&&y+h>b.y);k++)y+=up?-20:20;y=Math.max(2,Math.min(Hh-pb-h,y));boxes.push({x,y,w,h});
     svg.append(el('line',{x1:X(i),x2:X(i),y1:up?y+h:y,y2:Y(p),stroke:col}));svg.append(el('rect',{x,y,width:w,height:h,rx:4,fill:col}));svg.append(el('text',{x:x+w/2,y:y+13,'text-anchor':'middle','font-size':fs,'font-weight':600,fill:'#0a2540'},txt))}
   tr.forEach(t=>{if(t.brk<bars[0].t)return;const Lg=t.dir>0,ib=ix(t.brk),ir=ix(t.rt),ic=ix(t.conf),ie=ix(t.et),ixx=ix(t.xt);
+    if(t.fade){lab(ib,Lg?bars[ib].l:bars[ib].h,(Lg?'Bearish':'Bullish')+' breakout','#ffffff',!Lg);
+      lab(ic,Lg?bars[ic].h:bars[ic].l,'Failed breakout: closed back through zone','#ffe066',Lg);
+      lab(ie,t.entry,(Lg?'LONG ':'SHORT ')+n2(t.entry)+' (fade)','#ffffff',!Lg);
+      if(t.reason!=='open')lab(ixx,t.exit,`Exit ${t.R>0?'+':''}${t.R.toFixed(1)}R · ${t.reason}`,t.R>0?'#8fd3ff':'#ff5c8a',t.R>0===Lg);return}
     lab(ib,Lg?bars[ib].h:bars[ib].l,(Lg?'Bullish':'Bearish')+' breakout','#ffffff',Lg);
     if(ir!==ic)lab(ir,Lg?bars[ir].l:bars[ir].h,'Retest','#ffe066',!Lg);
     lab(ic,Lg?bars[ic].l:bars[ic].h,(ir===ic?'Retest + ':'')+(Lg?'bullish':'bearish')+' confirmation','#ffe066',!Lg);
@@ -155,12 +159,12 @@ function render(){
   const openT=tr.find(t=>t.reason==='open');
   $('#kpis').innerHTML=[[tr.length,'trades today'],[(dayR>=0?'+':'')+dayR.toFixed(1)+'R','closed today'],[openT?(openT.dir>0?'LONG':'SHORT'):'Flat','position'],[L.zones.length,'live zones'],[L.pending.length,'breakouts waiting for retest']].map(([v,l])=>`<div><b>${esc(v)}</b><span>${esc(l)}</span></div>`).join('');
   $('#open').innerHTML=openT?`<div class="pos-card"><div><span>Open position</span><b>${openT.dir>0?'LONG':'SHORT'} at ${n2(openT.entry)}</b></div><div><span>Stop</span><b class="neg">${n2(openT.stop)}</b></div><div><span>Target</span><b class="pos">${n2(openT.target)}</b></div><div><span>Now</span><b class="${openT.R>=0?'pos':'neg'}">${openT.R>=0?'+':''}${openT.R.toFixed(2)}R</b></div><div><span>Entered</span><b>${tm(openT.et)} ET</b></div></div>`:'';
-  $('#today').innerHTML=tr.length?tr.map(t=>`<tr><td>${tm(t.et)}</td><td>${t.dir>0?'Long':'Short'}</td><td>${esc(kindName(t.kind))}</td><td>${n2(t.entry)}</td><td>${n2(t.stop)}</td><td>${n2(t.target)}</td><td>${t.reason==='open'?'open':n2(t.exit)}</td><td class="${t.R>0?'pos':'neg'}">${t.R>0?'+':''}${t.R.toFixed(2)}R ${esc(t.reason==='open'?'(live)':'· '+t.reason)}</td></tr>`).join(''):`<tr><td colspan="8" class="dim">No trades yet this session. Entries are only taken ${esc(L.params.t_start||'11:00')}–${esc(L.params.t_last||'15:15')} New York time.</td></tr>`;
-  const P=L.params;$('#rules').textContent=`Zones: clusters of ${P.min_touches||3}+ swing highs/lows on the 1-minute chart${P.levels&&P.levels!=='pivots'?' plus prior-day, overnight and opening-range levels':''}. Breakout: a 1-minute candle closes through a zone in the breakout direction with a solid body. Retest: price comes back to the zone within 12 bars without closing back through it. Confirmation: a candle in the trade direction closes back outside the zone, within ${P.ent_atr||1.5} ATR of it. Stop just beyond the far side of the zone, target ${P.rr||3}R. Entries ${P.t_start||'11:00'}–${P.t_last||'15:15'} New York time, at most ${P.max_trades||2} a day, flat by 15:55.`;
+  $('#today').innerHTML=tr.length?tr.map(t=>`<tr><td>${tm(t.et)}</td><td>${t.dir>0?'Long':'Short'}${t.fade?' (fade)':''}</td><td>${esc(kindName(t.kind))}</td><td>${n2(t.entry)}</td><td>${n2(t.stop)}</td><td>${n2(t.target)}</td><td>${t.reason==='open'?'open':n2(t.exit)}</td><td class="${t.R>0?'pos':'neg'}">${t.R>0?'+':''}${t.R.toFixed(2)}R ${esc(t.reason==='open'?'(live)':'· '+t.reason)}</td></tr>`).join(''):`<tr><td colspan="8" class="dim">No trades yet this session. Entries are only taken ${esc(L.params.t_start||'11:00')}–${esc(L.params.t_last||'15:15')} New York time.</td></tr>`;
+  const P=L.params;$('#rules').textContent=`Zones: clusters of ${P.min_touches||3}+ swing highs/lows on the 1-minute chart${P.levels&&P.levels!=='pivots'?' plus prior-day, overnight and opening-range levels':''}. Breakout: a 1-minute candle closes through a zone in the breakout direction with a solid body. Retest: price comes back to the zone within 12 bars without closing back through it. Confirmation: a candle in the trade direction closes back outside the zone, within ${P.ent_atr||1.5} ATR of it. Stop just beyond the far side of the zone, target ${P.rr||3}R.${P.fade?` Failed breakout: if price closes back through the far side of the zone within 12 bars of the breakout, take the opposite trade (the "fade") with the stop just beyond the breakout's extreme and a ${P.fade_rr||2}R target.`:''} Entries ${P.t_start||'11:00'}–${P.t_last||'15:15'} New York time, at most ${P.max_trades||2} a day, flat by 15:55.`;
   if(H){const a=H.account||{};const t=H.trades||[];
     if(H.started)$('#fhead').textContent='Forward-test record since '+H.started;
     $('#fkpis').innerHTML=[[a.trades||0,'closed trades'],[a.trades?Math.round(a.win*100)+'%':'–','win rate'],[a.trades?(a.totR>=0?'+':'')+a.totR.toFixed(1)+'R':'–','total'],[a.trades?usd(a.net):'–','on $50K'],[(a.evals||[]).filter(e=>e.result==='pass').length+' / '+(a.evals||[]).filter(e=>e.result==='fail').length,'evals passed / failed']].map(([v,l])=>`<div><b>${esc(v)}</b><span>${esc(l)}</span></div>`).join('');
-    $('#hist').innerHTML=t.slice().reverse().map(x=>`<tr><td>${esc(x.day)} ${tm(x.et)}</td><td>${x.dir>0?'Long':'Short'}</td><td>${esc(kindName(x.kind))}</td><td>${n2(x.entry)}</td><td>${n2(x.exit)}</td><td class="${x.R>0?'pos':'neg'}">${x.R>0?'+':''}${x.R.toFixed(2)}</td><td>${esc(x.reason)}</td></tr>`).join('');
+    $('#hist').innerHTML=t.slice().reverse().map(x=>`<tr><td>${esc(x.day)} ${tm(x.et)}</td><td>${x.dir>0?'Long':'Short'}${x.fade?' (fade)':''}</td><td>${esc(kindName(x.kind))}</td><td>${n2(x.entry)}</td><td>${n2(x.exit)}</td><td class="${x.R>0?'pos':'neg'}">${x.R>0?'+':''}${x.R.toFixed(2)}</td><td>${esc(x.reason)}</td></tr>`).join('');
     drawEq()}
   draw();
 }
