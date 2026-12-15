@@ -1,0 +1,40 @@
+name: live-signals
+on:
+  schedule:
+    # every 5 minutes, 13:00-21:55 UTC Mon-Fri (covers 9:30-16:00 New York in both EST and EDT)
+    - cron: '*/5 13-21 * * 1-5'
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: live-signals
+  cancel-in-progress: false
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install --quiet pandas numpy
+      - name: Get previous forward-test history
+        run: |
+          git fetch --depth=1 origin gh-pages || true
+          git show origin/gh-pages:data/history.json > prev_history.json 2>/dev/null || echo '{}' > prev_history.json
+      - name: Run strategy on latest NQ data
+        run: |
+          mkdir -p out
+          cp -r site/. out/
+          python engine/live.py out prev_history.json
+      - name: Publish to gh-pages
+        run: |
+          cd out
+          git init -q -b gh-pages
+          git config user.name "nq-live-bot"
+          git config user.email "nq-live-bot@users.noreply.github.com"
+          touch .nojekyll
+          git add -A
+          git commit -q -m "update $(date -u +%FT%TZ)"
+          git push -q -f "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git" gh-pages
