@@ -7,6 +7,7 @@ on:
     - cron: '3,33 12-20 * * 1-5'
   push:
     branches: [main]
+    paths: ['site/**', 'engine/**', '.github/workflows/**']
   workflow_dispatch:
 permissions:
   contents: write
