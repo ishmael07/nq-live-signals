@@ -5,7 +5,7 @@
 // Stop beyond the zone, target in R multiples.
 // 5) FADE: if a breakout fails (price closes back through the far side of the zone within the
 //    retest window), trade the other way: stop beyond the breakout's extreme, target 2R.
-strategy("S/R Break & Retest v3.1", shorttitle="SR-BRT v3.1", overlay=true, initial_capital=50000, currency=currency.USD, default_qty_type=strategy.fixed, default_qty_value=1, commission_type=strategy.commission.cash_per_contract, commission_value=0.52, slippage=1, pyramiding=0, process_orders_on_close=true, max_boxes_count=500, max_labels_count=500, max_lines_count=500, max_bars_back=2000)
+strategy("S/R Break & Retest v3.1", shorttitle="SR-BRT v3.1", overlay=true, initial_capital=50000, currency=currency.USD, default_qty_type=strategy.fixed, default_qty_value=1, commission_type=strategy.commission.cash_per_contract, commission_value=0.52, slippage=1, pyramiding=0, margin_long=0, margin_short=0, process_orders_on_close=true, max_boxes_count=500, max_labels_count=500, max_lines_count=500, max_bars_back=2000)
 
 // ================= inputs =================
 grpZ = "1 · Zones"
