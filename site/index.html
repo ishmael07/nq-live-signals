@@ -66,7 +66,7 @@ footer{padding:22px 0 40px;color:var(--dim);font-size:13px}
 <h2>Rules the bot follows</h2>
 <p class="dim" id="rules"></p>
 </section>
-<footer class="w">Data: NQ=F continuous front-month 1-minute bars from Yahoo Finance (CME, about 10 minutes delayed). The page updates about every 5 minutes during market hours. Paper signals for research, not trading advice.</footer>
+<footer class="w">Data: NQ=F continuous front-month 1-minute bars from Yahoo Finance (CME, about 10 minutes delayed). The data updates about every minute during market hours (plus the feed's ~10 minute delay). Paper signals for research, not trading advice.</footer>
 
 <script>
 {
@@ -168,14 +168,26 @@ function render(){
     drawEq()}
   draw();
 }
+// Live data comes from the repo's "data" branch through the GitHub API (fresh within a minute);
+// the copy published with the site (refreshed every 10 minutes) is the fallback.
+const GH=(()=>{const h=location.hostname,p=location.pathname.split('/').filter(Boolean);
+  return h.endsWith('.github.io')&&p.length?{o:h.split('.')[0],r:p[0]}:{o:'ishmael07',r:'nq-live-signals'}})();
+const api=f=>fetch(`https://api.github.com/repos/${GH.o}/${GH.r}/contents/${f}?ref=data`,{cache:'no-cache',headers:{Accept:'application/vnd.github.raw+json'}}).then(r=>{if(!r.ok)throw new Error(r.status);return r.json()});
+const local=f=>fetch('data/'+f+'?'+Date.now()).then(r=>{if(!r.ok)throw new Error(r.status);return r.json()});
+const newest=(a,b)=>!a?b:!b?a:(a.updated||0)>=(b.updated||0)?a:b;
+let histN=-1;
 async function load(){
-  try{const [a,b]=await Promise.all([fetch('data/live.json?'+Date.now()).then(r=>r.json()),fetch('data/history.json?'+Date.now()).then(r=>r.json()).catch(()=>null)]);L=a;H=b;render()}
+  try{
+    const [x,y]=await Promise.all([api('live.json').catch(()=>null),local('live.json').catch(()=>null)]);
+    const a=newest(x,y);if(!a)throw new Error('no data file found');
+    if(!H||a.hist_n!==histN){H=(x===a?await api('history.json').catch(()=>null):null)||await local('history.json').catch(()=>H);histN=a.hist_n}
+    L=a;render()}
   catch(e){$('#status').innerHTML='<span class="pill">Could not load data yet: '+esc(e.message)+'</span>'}
 }
 $('#zoomBtn').addEventListener('click',()=>{whole=!whole;$('#zoomBtn').textContent=whole?'Show regular hours':'Show whole session';draw()});
 $('#refreshBtn').addEventListener('click',load);
 const ro=new ResizeObserver(()=>{if(L){draw();drawEq()}});ro.observe($('#chart'));
-load();setInterval(load,60000);
+load();setInterval(load,75000);
 }
 </script>
 </body>

@@ -5,11 +5,12 @@ every zone, breakout, retest, confirmation candle, entry, stop and target on a l
 plus a forward-test record that is never edited after the fact.
 
 ## How it works
-- `.github/workflows/live.yml` runs every 5 minutes, Monday–Friday, 13:00–21:55 UTC (covers 9:30–16:00 New York).
-- `engine/live.py` downloads NQ=F 1-minute bars from Yahoo Finance (CME data, about 10 minutes delayed),
-  runs `engine/engine3.py` with the rules in `engine/config.json`, and writes `data/live.json` and `data/history.json`.
-- The workflow publishes `site/` plus the fresh data to the `gh-pages` branch (single commit, force-pushed, so history doesn't bloat).
-- The page (`site/index.html`) reloads its data every 60 seconds.
+- `.github/workflows/live.yml` starts `engine/loop.sh` on weekday mornings (with backup start times every 30 minutes in case
+  GitHub skips one). The loop runs until 16:20 New York time and, every minute, downloads NQ=F 1-minute bars from Yahoo Finance
+  (CME data, about 10 minutes delayed) and runs `engine/live.py` with the rules in `engine/config.json`.
+- Fresh `live.json` and `history.json` go to the `data` branch every minute; the page reads them through the GitHub API.
+  The full site, with a copy of the data, is published to `gh-pages` every 10 minutes as a fallback.
+- Forward-test record: each session's trades are written once, by the first run after that day's close, and never changed.
 
 ## One-time setup
 Settings → Pages → Source: **Deploy from a branch**, Branch: **gh-pages** / **(root)** → Save.

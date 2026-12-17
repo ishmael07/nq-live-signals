@@ -1,8 +1,12 @@
 name: live-signals
 on:
   schedule:
-    # every 5 minutes, 13:00-21:55 UTC Mon-Fri (covers 9:30-16:00 New York in both EST and EDT)
-    - cron: '*/5 13-21 * * 1-5'
+    # Backup start times, every 30 minutes, 12:00-20:30 UTC Mon-Fri (7am-4:30pm New York in winter,
+    # 8am-5:30pm in summer). A run keeps updating every minute until 16:20 New York time, so one start
+    # a day is enough; the others only matter if GitHub skips or delays one.
+    - cron: '3,33 12-20 * * 1-5'
+  push:
+    branches: [main]
   workflow_dispatch:
 permissions:
   contents: write
@@ -12,29 +16,14 @@ concurrency:
 jobs:
   update:
     runs-on: ubuntu-latest
-    timeout-minutes: 6
+    timeout-minutes: 355
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
       - run: pip install --quiet pandas numpy
-      - name: Get previous forward-test history
-        run: |
-          git fetch --depth=1 origin gh-pages || true
-          git show origin/gh-pages:data/history.json > prev_history.json 2>/dev/null || echo '{}' > prev_history.json
-      - name: Run strategy on latest NQ data
-        run: |
-          mkdir -p out
-          cp -r site/. out/
-          python engine/live.py out prev_history.json
-      - name: Publish to gh-pages
-        run: |
-          cd out
-          git init -q -b gh-pages
-          git config user.name "nq-live-bot"
-          git config user.email "nq-live-bot@users.noreply.github.com"
-          touch .nojekyll
-          git add -A
-          git commit -q -m "update $(date -u +%FT%TZ)"
-          git push -q -f "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git" gh-pages
+      - name: Update the site every minute until the close
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: bash engine/loop.sh
