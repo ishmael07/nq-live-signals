@@ -199,10 +199,10 @@ addPivot(float price, float a, int j) =>
         best.lo := math.min(best.lo, price)
         best.hi := math.max(best.hi, price)
         best.touches := best.touches + 1
-        best.last := j
+        best.last := bar_index
     else
         float w = zoneWAtr * a / 2
-        zones.push(Zone.new(price - w, price + w, 1, j, j, false, na))
+        zones.push(Zone.new(price - w, price + w, 1, j, bar_index, false, na))
     true
 
 if not na(atr[piv])
