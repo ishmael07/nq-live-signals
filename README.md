@@ -5,9 +5,11 @@ every zone, breakout, retest, confirmation candle, entry, stop and target on a l
 plus a forward-test record that is never edited after the fact.
 
 ## How it works
-- `.github/workflows/live.yml` starts `engine/loop.sh` on weekday mornings (with backup start times every 30 minutes in case
-  GitHub skips one). The loop runs until 16:20 New York time and, every minute, downloads NQ=F 1-minute bars from Yahoo Finance
-  (CME data, about 10 minutes delayed) and runs `engine/live.py` with the rules in `engine/config.json`.
+- `.github/workflows/live.yml` runs `engine/loop.sh`. Each run lasts under 6 hours and starts the next run itself before it ends,
+  because GitHub's scheduler delays or skips runs on new repos. The scheduled times only restart the chain after its weekend pause
+  (Friday 16:20 to Sunday 17:00 New York time). Every minute from 07:45 to 16:20 New York time on weekdays (every 10 minutes
+  otherwise) it downloads NQ=F 1-minute bars from Yahoo Finance (CME data, about 10 minutes delayed) and runs `engine/live.py`
+  with the rules in `engine/config.json`.
 - Fresh `live.json` and `history.json` go to the `data` branch every minute; the page reads them through the GitHub API.
   The full site, with a copy of the data, is published to `gh-pages` every 10 minutes as a fallback.
 - Forward-test record: each session's trades are written once, by the first run after that day's close, and never changed.

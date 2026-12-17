@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
-# Runs inside GitHub Actions. Updates the data every minute from start until 16:20 New York time
-# (or close to the 6-hour job limit), then exits. Several scheduled starts a day act as backups:
-# the workflow's concurrency group keeps only one loop running at a time.
+# Runs inside GitHub Actions. Each run lasts about 5 h 35-45 min (the job limit is 6 h): it updates the data
+# every minute while NQ is in its 08:00-16:20 New York window on weekdays, every 10 minutes otherwise, and
+# before exiting starts the next run itself, so the chain does not depend on GitHub's unreliable scheduler.
+# From Friday 16:20 to Sunday 17:00 New York time the chain pauses; the scheduled starts restart it.
+# The workflow's concurrency group keeps only one run going at a time.
 set -u
 REMOTE="https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
 START=$(date +%s)
@@ -26,10 +28,20 @@ while true; do
     publish state/data data
   fi
   hm=$((10#$(TZ=America/New_York date +%H%M))); dow=$(TZ=America/New_York date +%u); el=$(( $(date +%s) - START ))
-  stop=0; { [ "$dow" -gt 5 ] || [ "$hm" -lt 745 ] || [ "$hm" -ge 1620 ] || [ "$el" -gt 20400 ]; } && stop=1
-  # the full site (with a copy of the data) goes to gh-pages every 10 minutes and at the end
+  weekend=0; { [ "$dow" -eq 6 ] || { [ "$dow" -eq 5 ] && [ "$hm" -ge 1620 ]; } || { [ "$dow" -eq 7 ] && [ "$hm" -lt 1700 ]; }; } && weekend=1
+  active=0; [ "$dow" -le 5 ] && [ "$hm" -ge 745 ] && [ "$hm" -lt 1620 ] && active=1
+  stop=0; { [ "$el" -gt 20100 ] || [ "$weekend" -eq 1 ]; } && stop=1
+  # the full site (with a copy of the data) goes to gh-pages every 10 updates and at the end
   if [ $((i % 10)) -eq 0 ] || [ $stop -eq 1 ]; then [ -f state/out/data/live.json ] && publish state/out gh-pages; fi
-  [ $stop -eq 1 ] && break
-  i=$((i+1)); sleep 50
+  if [ $stop -eq 1 ]; then
+    if [ "$weekend" -eq 0 ]; then
+      curl -s -o /dev/null -w "started next run: HTTP %{http_code}\n" -X POST -H "Authorization: Bearer ${GH_TOKEN}" \
+        -H "Accept: application/vnd.github+json" "https://api.github.com/repos/${GITHUB_REPOSITORY}/actions/workflows/live.yml/dispatches" \
+        -d '{"ref":"main"}'
+    fi
+    break
+  fi
+  i=$((i+1))
+  if [ $active -eq 1 ]; then sleep 50; else sleep 600; fi
 done
 echo "loop finished after $i iterations"

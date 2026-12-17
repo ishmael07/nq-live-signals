@@ -1,16 +1,17 @@
 name: live-signals
 on:
   schedule:
-    # Backup start times, every 30 minutes, 12:00-20:30 UTC Mon-Fri (7am-4:30pm New York in winter,
-    # 8am-5:30pm in summer). A run keeps updating every minute until 16:20 New York time, so one start
-    # a day is enough; the others only matter if GitHub skips or delays one.
-    - cron: '3,33 12-20 * * 1-5'
+    # Each run starts the next one itself (see engine/loop.sh), so these only restart the chain after
+    # the weekend pause or if it ever breaks. GitHub often delays or skips scheduled runs, hence so many.
+    - cron: '3,33 * * * 1-5'
+    - cron: '3,33 21-23 * * 0'
   push:
     branches: [main]
     paths: ['site/**', 'engine/**', '.github/workflows/**']
   workflow_dispatch:
 permissions:
   contents: write
+  actions: write
 concurrency:
   group: live-signals
   cancel-in-progress: false
